@@ -5,7 +5,9 @@
 
 set -euo pipefail
 
-REPO_RAW="${CSM_REPO_RAW:-https://raw.githubusercontent.com/ImadRashid/claude-session-manager/main}"
+# Pin a specific tag with CSM_INSTALL_REF=v0.1.0 (defaults to main).
+REF="${CSM_INSTALL_REF:-main}"
+REPO_RAW="${CSM_REPO_RAW:-https://raw.githubusercontent.com/ImadRashid/claude-session-manager/$REF}"
 INSTALL_DIR="${CSM_INSTALL_DIR:-$HOME/.local/bin}"
 
 mkdir -p "$INSTALL_DIR"
@@ -31,6 +33,7 @@ esac
 
 echo
 echo "Enable per-project account switching by adding this to ~/.zshrc or ~/.bashrc:"
+# shellcheck disable=SC2016  # literal text for the user's rc file, not for expansion here
 echo '  eval "$(csm shell)"'
 echo
 echo "Then get started:"

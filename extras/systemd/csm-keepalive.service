@@ -1,0 +1,8 @@
+[Unit]
+Description=csm keepalive - refresh Claude Code login tokens for all accounts
+
+[Service]
+Type=oneshot
+# %h expands to your home directory. Adjust the PATH prefix if csm or claude
+# is installed somewhere else.
+ExecStart=/bin/sh -lc 'PATH="%h/.local/bin:/usr/local/bin:$PATH" csm keepalive'

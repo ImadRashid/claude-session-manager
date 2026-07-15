@@ -1,5 +1,8 @@
 # csm — Claude Session Manager
 
+[![CI](https://github.com/ImadRashid/claude-session-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/ImadRashid/claude-session-manager/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Pin a Claude Code account per project, the way `nvm` and `fvm` pin runtime versions.
 
 If you use Claude Code with more than one account — personal and work, or one per client — you know the dance: log out, log back in, forget which account you're on, burn the wrong subscription's usage. `csm` ends it:
@@ -16,7 +19,7 @@ claude                      # just works — runs as client-acme, here and in su
 
 ## How it works
 
-Claude Code officially supports the `CLAUDE_CONFIG_DIR` environment variable. `csm` gives each account its own config directory under `~/.csm/accounts/<name>/`, so credentials, settings, and session history are fully isolated per account. No credential-file editing, no keychain surgery, no third-party servers — each "account" is just a folder Claude Code is pointed at.
+Claude Code officially supports the `CLAUDE_CONFIG_DIR` environment variable. `csm` gives each account its own config directory under `~/.csm/accounts/<name>/`, so credentials, settings, and session history are fully isolated per account. No credential-file editing, no keychain surgery, no third-party servers — each "account" is just a folder Claude Code is pointed at. csm itself never reads or transmits credentials (see [SECURITY.md](SECURITY.md)).
 
 A tiny shell wrapper resolves which account applies whenever you run `claude`:
 
@@ -30,13 +33,15 @@ A tiny shell wrapper resolves which account applies whenever you run `claude`:
 curl -fsSL https://raw.githubusercontent.com/ImadRashid/claude-session-manager/main/install.sh | bash
 ```
 
-Or from a checkout: `./install.sh`. Then enable the shell integration — add to `~/.zshrc` or `~/.bashrc`:
+Or from a checkout: `./install.sh`. Pin a release with `CSM_INSTALL_REF=v0.1.0`. Then enable the shell integration — add to `~/.zshrc` or `~/.bashrc`:
 
 ```bash
 eval "$(csm shell)"
 ```
 
-Verify with `csm doctor`.
+Verify with `csm doctor`. Update later with `csm upgrade`.
+
+**Supported platforms:** macOS and Linux, bash and zsh (works on macOS's stock bash 3.2 — no dependencies beyond `curl`). Windows via WSL works like Linux; native Windows is untested.
 
 ## Commands
 
@@ -54,23 +59,51 @@ Verify with `csm doctor`.
 | `csm which [<name>]` | Print an account's config directory |
 | `csm keepalive` | Refresh every account's login token; report accounts that need re-login |
 | `csm doctor` | Check the installation |
+| `csm upgrade` | Self-update from GitHub |
 
 ## `.csmrc`
 
-A plain-text file containing an account name, dropped in a project root by `csm use`. It applies to that directory and everything below it. Commit it if your teammates should use the same account name; gitignore it if the pin is personal.
+A plain-text file containing an account name, dropped in a project root by `csm use`. It applies to that directory and everything below it. Commit it if your teammates should use the same account name; **gitignore it if the account name itself is sensitive** (e.g. a client's name).
 
 ## Keepalive (optional but recommended)
 
-Claude Code's OAuth tokens are short-lived, and idle accounts can miss their refresh window — forcing a full re-login and killing any long-running session. `csm keepalive` sends a trivial `claude --print "ok"` to every account to exercise each refresh token, and reports which accounts have actually gone stale instead of failing silently.
+Claude Code's OAuth tokens are short-lived, and idle accounts can miss their refresh window — forcing a full re-login and killing any long-running session. `csm keepalive` sends a trivial `claude --print "ok"` to every account to exercise each refresh token, and reports which accounts have actually gone stale instead of failing silently. Each ping is a single tiny prompt per account, at most once a day — a negligible amount of usage.
 
-It fires automatically from the shell integration (at most once per 24h, in the background, piggybacking on real usage). For coverage on days you don't touch a terminal, macOS users can also install the launchd agent, which runs at 9am/6pm and catches up after sleep:
+It fires automatically from the shell integration (at most once per 24h, in the background, piggybacking on real usage). For coverage on days you don't touch a terminal, add a scheduled run:
+
+**macOS (launchd** — catches up after sleep, unlike cron**):**
 
 ```bash
 cp extras/com.csm.keepalive.plist ~/Library/LaunchAgents/
 launchctl load ~/Library/LaunchAgents/com.csm.keepalive.plist
 ```
 
+**Linux (systemd user timer** — `Persistent=true` catches up after downtime**):**
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp extras/systemd/csm-keepalive.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now csm-keepalive.timer
+```
+
 Known gap: if the machine is fully off for an extended period, nothing local can run — an always-on host (VPS/Pi) is the only fix, and isn't built yet.
+
+## Uninstall
+
+```bash
+rm "$(command -v csm)"                                  # the binary
+# remove the `eval "$(csm shell)"` line from ~/.zshrc / ~/.bashrc
+rm -rf ~/.csm                                           # ⚠️ deletes all account logins
+# macOS, if you installed the launchd agent:
+launchctl unload ~/Library/LaunchAgents/com.csm.keepalive.plist
+rm ~/Library/LaunchAgents/com.csm.keepalive.plist
+# Linux, if you installed the systemd timer:
+systemctl --user disable --now csm-keepalive.timer
+rm ~/.config/systemd/user/csm-keepalive.{service,timer}
+```
+
+Your original `~/.claude` login is untouched by any of this — plain `claude` keeps working exactly as before csm.
 
 ## Notes
 
@@ -78,6 +111,14 @@ Known gap: if the machine is fully off for an extended period, nothing local can
 - `csm` never touches `~/.claude` — your existing default login keeps working for directories with no pin and no global default.
 - Storage location is overridable via `$CSM_DIR` (default `~/.csm`).
 
+## Contributing
+
+PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Run the dependency-free test suite with `bash test/run-tests.sh`.
+
+## Disclaimer
+
+csm is an independent community tool. It is **not affiliated with, endorsed by, or supported by Anthropic**. "Claude" and "Claude Code" are trademarks of Anthropic, PBC.
+
 ## License
 
-MIT
+[MIT](LICENSE)

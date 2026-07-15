@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck bin/csm install.sh test/run-tests.sh
+      - name: bash syntax
+        run: |
+          bash -n bin/csm
+          bash -n install.sh
+          bash -n test/run-tests.sh
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: install zsh (linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zsh
+      - name: run test suite
+        run: bash test/run-tests.sh
+      - name: lint launchd plist (macos)
+        if: runner.os == 'macOS'
+        run: plutil -lint extras/com.csm.keepalive.plist
+      - name: installer smoke test
+        run: |
+          CSM_INSTALL_DIR="$RUNNER_TEMP/bin" ./install.sh
+          "$RUNNER_TEMP/bin/csm" version

@@ -90,6 +90,7 @@ Running:
 Setup:
   csm shell                 Print shell integration; add to your rc file:
                               eval "\$(csm shell)"
+  csm upgrade [<ref>]       Replace this csm with the latest from GitHub
 
 Resolution order: \$CSM_ACCOUNT > nearest $PIN_FILE (walking up) > global default.
 EOF
@@ -286,6 +287,21 @@ csm_account_tag() {
   [ -n "$_csm_a" ] && printf '[%s]' "$_csm_a"
 }
 EOF
+    ;;
+
+  upgrade)
+    ref="${2:-main}"
+    url="https://raw.githubusercontent.com/ImadRashid/claude-session-manager/$ref/bin/csm"
+    target="$(command -v csm || true)"
+    [ -n "$target" ] || die "cannot find the installed csm on PATH"
+    tmp="$target.upgrade.$$"
+    echo "Fetching csm ($ref)..."
+    curl -fsSL "$url" -o "$tmp" || { rm -f "$tmp"; die "download failed: $url"; }
+    bash -n "$tmp" || { rm -f "$tmp"; die "downloaded file failed a syntax check; not installing"; }
+    chmod +x "$tmp"
+    # Same-directory rename is atomic and safe while this script is running.
+    mv -f "$tmp" "$target" || { rm -f "$tmp"; die "cannot write $target (permissions?)"; }
+    echo "Upgraded: $("$target" version)"
     ;;
 
   doctor)
