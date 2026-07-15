@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.csm.keepalive</string>
+
+    <!-- Runs `csm keepalive` via a login shell so csm and claude are on PATH.
+         Adjust the PATH prefix if you installed csm somewhere else. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-lc</string>
+        <string>PATH="$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:$PATH" csm keepalive</string>
+    </array>
+
+    <!-- Fires at these times daily. Unlike cron, launchd catches up shortly
+         after wake if the Mac was asleep at the scheduled time. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Hour</key>
+            <integer>9</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>18</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+    </array>
+
+    <!-- Also run once whenever the agent loads (e.g. at login). -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/tmp/csm-keepalive.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/csm-keepalive.log</string>
+</dict>
+</plist>

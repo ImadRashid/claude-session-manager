@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+# csm — Claude Session Manager
+# Pin a Claude Code account per project, the way nvm/fvm pin runtime versions.
+# Each account gets its own CLAUDE_CONFIG_DIR under ~/.csm/accounts/<name>,
+# so credentials, settings, and session history stay fully isolated.
+# https://github.com/ImadRashid/claude-session-manager
+
+set -euo pipefail
+
+CSM_VERSION="0.1.0"
+CSM_DIR="${CSM_DIR:-$HOME/.csm}"
+ACCOUNTS_DIR="$CSM_DIR/accounts"
+DEFAULT_FILE="$CSM_DIR/default"
+STAMP_FILE="$CSM_DIR/.last-keepalive"
+PIN_FILE=".csmrc"
+KEEPALIVE_INTERVAL=86400   # seconds between opportunistic keepalives
+
+mkdir -p "$ACCOUNTS_DIR"
+
+die() { echo "csm: $*" >&2; exit 1; }
+
+account_dir() { printf '%s/%s\n' "$ACCOUNTS_DIR" "$1"; }
+
+require_account() {
+  [ -n "${1:-}" ] || die "account name required"
+  [ -d "$(account_dir "$1")" ] || die "no such account: '$1' (see: csm ls)"
+}
+
+# Resolution order (highest wins):
+#   1. $CSM_ACCOUNT environment variable
+#   2. nearest .csmrc walking up from the current directory
+#   3. the global default (csm global <name>)
+# Sets RESOLVED (name or empty) and RESOLVED_SOURCE (where it came from).
+resolve_account() {
+  RESOLVED="" RESOLVED_SOURCE=""
+  if [ -n "${CSM_ACCOUNT:-}" ]; then
+    RESOLVED="$CSM_ACCOUNT" RESOLVED_SOURCE="\$CSM_ACCOUNT"
+    return
+  fi
+  local dir="$PWD"
+  while :; do
+    if [ -f "$dir/$PIN_FILE" ]; then
+      RESOLVED="$(tr -d '[:space:]' <"$dir/$PIN_FILE")"
+      RESOLVED_SOURCE="$dir/$PIN_FILE"
+      return
+    fi
+    [ "$dir" = "/" ] && break
+    dir="$(dirname "$dir")"
+  done
+  if [ -s "$DEFAULT_FILE" ]; then
+    RESOLVED="$(cat "$DEFAULT_FILE")" RESOLVED_SOURCE="global default"
+  fi
+}
+
+# macOS ships no `timeout`; degrade gracefully if coreutils isn't installed.
+with_timeout() {
+  local secs="$1"; shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$secs" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$secs" "$@"
+  else "$@"; fi
+}
+
+usage() {
+  cat <<EOF
+csm $CSM_VERSION — Claude Session Manager
+
+Pin Claude Code accounts per project, like nvm/fvm pin runtime versions.
+
+Accounts:
+  csm login <name>          Add an account (opens Claude Code so you can /login)
+  csm logout <name> [-f]    Remove an account and its credentials/history
+  csm ls                    List accounts (marks the one active here)
+
+Pinning:
+  csm use <name>            Pin this project to an account (writes $PIN_FILE)
+  csm unuse                 Remove this directory's pin
+  csm global [<name>]       Show or set the global default account
+
+Inspection:
+  csm current               Show which account applies here, and why
+  csm resolve               Print just the resolved account name (for scripts)
+  csm which [<name>]        Print an account's config directory
+  csm env                   Print an export line for the resolved account
+  csm doctor                Check the installation
+
+Running:
+  csm exec <name> [args]    Run Claude Code once with a specific account
+  csm keepalive             Refresh every account's login token; report stale ones
+
+Setup:
+  csm shell                 Print shell integration; add to your rc file:
+                              eval "\$(csm shell)"
+
+Resolution order: \$CSM_ACCOUNT > nearest $PIN_FILE (walking up) > global default.
+EOF
+}
+
+cmd="${1:-help}"
+
+case "$cmd" in
+  login)
+    name="${2:-}"
+    [ -n "$name" ] || die "usage: csm login <name>"
+    case "$name" in
+      *[!a-zA-Z0-9._-]*) die "account names may only contain letters, digits, '.', '_', '-'" ;;
+      .*) die "account names may not start with '.'" ;;
+    esac
+    dir="$(account_dir "$name")"
+    [ -d "$dir" ] && die "account '$name' already exists (csm logout $name to remove it)"
+    mkdir -p "$dir"
+    echo "Launching Claude Code for '$name' — run /login inside, then exit."
+    CLAUDE_CONFIG_DIR="$dir" claude || true
+    if [ ! -s "$DEFAULT_FILE" ]; then
+      echo "$name" >"$DEFAULT_FILE"
+      echo "Account '$name' added and set as the global default."
+    else
+      echo "Account '$name' added. Pin it to a project with: csm use $name"
+    fi
+    ;;
+
+  logout|remove)
+    name="${2:-}"
+    require_account "$name"
+    if [ "${3:-}" != "-f" ] && [ "${3:-}" != "--force" ]; then
+      printf "Delete account '%s'? This removes its credentials, settings, and session history. [y/N] " "$name"
+      read -r reply
+      case "$reply" in y|Y|yes|YES) ;; *) echo "Aborted."; exit 1 ;; esac
+    fi
+    rm -rf "$(account_dir "$name")"
+    if [ -s "$DEFAULT_FILE" ] && [ "$(cat "$DEFAULT_FILE")" = "$name" ]; then
+      rm -f "$DEFAULT_FILE"
+      echo "Removed '$name'. It was the global default — set a new one with: csm global <name>"
+    else
+      echo "Removed '$name'."
+    fi
+    ;;
+
+  ls|list)
+    resolve_account
+    global=""
+    [ -s "$DEFAULT_FILE" ] && global="$(cat "$DEFAULT_FILE")"
+    found=0
+    for d in "$ACCOUNTS_DIR"/*/; do
+      [ -d "$d" ] || continue
+      found=1
+      n="$(basename "$d")"
+      marker="  "
+      [ "$n" = "$RESOLVED" ] && marker="* "
+      suffix=""
+      [ "$n" = "$global" ] && suffix=" (global default)"
+      printf '%s%s%s\n' "$marker" "$n" "$suffix"
+    done
+    if [ "$found" = 0 ]; then
+      echo "No accounts yet. Add one with: csm login <name>"
+    elif [ -n "$RESOLVED" ]; then
+      echo
+      echo "* = active here (via $RESOLVED_SOURCE)"
+    fi
+    ;;
+
+  use)
+    name="${2:-}"
+    [ -n "$name" ] || die "usage: csm use <name>"
+    require_account "$name"
+    echo "$name" >"$PIN_FILE"
+    echo "Pinned $PWD -> '$name' (wrote $PIN_FILE)."
+    echo "Commit $PIN_FILE to share the pin with teammates, or add it to .gitignore."
+    ;;
+
+  unuse)
+    if [ -f "$PIN_FILE" ]; then
+      rm "$PIN_FILE"
+      echo "Removed $PIN_FILE from $PWD."
+    else
+      echo "No $PIN_FILE in $PWD."
+    fi
+    ;;
+
+  global)
+    name="${2:-}"
+    if [ -z "$name" ]; then
+      if [ -s "$DEFAULT_FILE" ]; then cat "$DEFAULT_FILE"; else echo "No global default set."; fi
+    else
+      require_account "$name"
+      echo "$name" >"$DEFAULT_FILE"
+      echo "Global default set to '$name'."
+    fi
+    ;;
+
+  current)
+    resolve_account
+    if [ -z "$RESOLVED" ]; then
+      echo "No account applies here (no $PIN_FILE found, no global default)."
+      exit 1
+    fi
+    if [ -d "$(account_dir "$RESOLVED")" ]; then
+      echo "$RESOLVED (via $RESOLVED_SOURCE)"
+    else
+      echo "$RESOLVED (via $RESOLVED_SOURCE) — WARNING: no such account; run: csm login $RESOLVED"
+      exit 1
+    fi
+    ;;
+
+  resolve)
+    resolve_account
+    [ -n "$RESOLVED" ] && echo "$RESOLVED"
+    ;;
+
+  which)
+    name="${2:-}"
+    if [ -z "$name" ]; then
+      resolve_account
+      name="$RESOLVED"
+      [ -n "$name" ] || die "no account resolves here"
+    fi
+    require_account "$name"
+    account_dir "$name"
+    ;;
+
+  env)
+    resolve_account
+    [ -n "$RESOLVED" ] || die "no account resolves here"
+    require_account "$RESOLVED"
+    echo "export CLAUDE_CONFIG_DIR=\"$(account_dir "$RESOLVED")\""
+    ;;
+
+  exec|run)
+    name="${2:-}"
+    require_account "$name"
+    shift 2
+    CLAUDE_CONFIG_DIR="$(account_dir "$name")" exec claude "$@"
+    ;;
+
+  keepalive)
+    # Stamp first so concurrent shells don't double-fire the opportunistic trigger.
+    date +%s >"$STAMP_FILE"
+    found=0 failed=0
+    for d in "$ACCOUNTS_DIR"/*/; do
+      [ -d "$d" ] || continue
+      found=1
+      n="$(basename "$d")"
+      printf "Refreshing '%s'... " "$n"
+      log="$(mktemp)"
+      if CLAUDE_CONFIG_DIR="$d" with_timeout 60 claude --print "ok" >"$log" 2>&1; then
+        echo "ok"
+      else
+        failed=1
+        echo "FAILED — likely needs re-login: csm exec $n, then /login"
+        sed 's/^/    /' "$log"
+      fi
+      rm -f "$log"
+    done
+    [ "$found" = 1 ] || echo "No accounts."
+    exit "$failed"
+    ;;
+
+  keepalive-due)
+    # Internal: exit 0 if the opportunistic keepalive should fire (used by `csm shell`).
+    last=0
+    [ -f "$STAMP_FILE" ] && last="$(cat "$STAMP_FILE")"
+    case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    [ $(( $(date +%s) - last )) -gt "$KEEPALIVE_INTERVAL" ]
+    ;;
+
+  shell)
+    cat <<'EOF'
+# csm shell integration — enable with:  eval "$(csm shell)"
+claude() {
+  local _csm_dir="${CSM_DIR:-$HOME/.csm}" _csm_acct
+  _csm_acct="$(command csm resolve 2>/dev/null || true)"
+  # Opportunistic keepalive: at most once per 24h, in the background,
+  # tied to real usage so it fires even if scheduled jobs were missed.
+  if command csm keepalive-due 2>/dev/null; then
+    ( command csm keepalive >>"$_csm_dir/keepalive.log" 2>&1 & )
+  fi
+  if [ -n "$_csm_acct" ] && [ -d "$_csm_dir/accounts/$_csm_acct" ]; then
+    CLAUDE_CONFIG_DIR="$_csm_dir/accounts/$_csm_acct" command claude "$@"
+  else
+    command claude "$@"
+  fi
+}
+# Optional prompt segment: add $(csm_account_tag) to PS1/PROMPT.
+csm_account_tag() {
+  local _csm_a
+  _csm_a="$(command csm resolve 2>/dev/null || true)"
+  [ -n "$_csm_a" ] && printf '[%s]' "$_csm_a"
+}
+EOF
+    ;;
+
+  doctor)
+    ok=0
+    if command -v claude >/dev/null 2>&1; then
+      echo "ok    claude binary: $(command -v claude)"
+    else
+      echo "FAIL  claude binary not found on PATH — install Claude Code first"
+      ok=1
+    fi
+    count="$(find "$ACCOUNTS_DIR" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')"
+    if [ "$count" -gt 0 ]; then
+      echo "ok    $count account(s) in $ACCOUNTS_DIR"
+    else
+      echo "warn  no accounts yet — add one with: csm login <name>"
+    fi
+    if [ -s "$DEFAULT_FILE" ]; then
+      echo "ok    global default: $(cat "$DEFAULT_FILE")"
+    else
+      echo "warn  no global default — set one with: csm global <name>"
+    fi
+    hook=0
+    for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"; do
+      [ -f "$rc" ] && grep -q 'csm shell' "$rc" && hook=1
+    done
+    if [ "$hook" = 1 ]; then
+      echo "ok    shell integration found in your rc file"
+    else
+      echo "warn  shell integration not found — add to ~/.zshrc:  eval \"\$(csm shell)\""
+    fi
+    resolve_account
+    if [ -n "$RESOLVED" ]; then
+      echo "ok    this directory resolves to: $RESOLVED (via $RESOLVED_SOURCE)"
+    else
+      echo "warn  nothing resolves here — plain 'claude' will use its own default config"
+    fi
+    exit "$ok"
+    ;;
+
+  version|--version|-v)
+    echo "csm $CSM_VERSION"
+    ;;
+
+  help|--help|-h)
+    usage
+    ;;
+
+  *)
+    usage >&2
+    die "unknown command: $cmd"
+    ;;
+esac
