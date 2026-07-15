@@ -49,7 +49,11 @@ eval "$(csm shell)"
 
 Verify with `csm doctor`. Update later with `csm upgrade`.
 
-**Supported platforms:** macOS and Linux, bash and zsh (works on macOS's stock bash 3.2 — no dependencies beyond `curl`). Windows via WSL works like Linux; native Windows is untested.
+**Platform status:**
+
+- **macOS** — tested and used daily (bash and zsh; works on the stock bash 3.2). No dependencies beyond `curl`.
+- **Linux** — in progress: the full test suite passes in CI on Ubuntu, but it hasn't been field-tested on a real setup yet. Testing reports and fixes are very welcome — [open an issue](https://github.com/ImadRashid/claude-session-manager/issues) with what worked or broke.
+- **Windows** — untested. WSL should behave like Linux; native Windows (Git Bash, etc.) has no support yet. If you're on Windows and want this, contributions are welcome.
 
 ## Commands
 
@@ -86,7 +90,7 @@ cp extras/com.csm.keepalive.plist ~/Library/LaunchAgents/
 launchctl load ~/Library/LaunchAgents/com.csm.keepalive.plist
 ```
 
-**Linux (systemd user timer** — `Persistent=true` catches up after downtime**):**
+**Linux (systemd user timer** — `Persistent=true` catches up after downtime; untested on real hardware, feedback welcome**):**
 
 ```bash
 mkdir -p ~/.config/systemd/user
