@@ -29,6 +29,14 @@ A tiny shell wrapper resolves which account applies whenever you run `claude`:
 
 ## Install
 
+**Homebrew (macOS/Linux):**
+
+```bash
+brew install imadrashid/tap/csm
+```
+
+**Or the install script:**
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ImadRashid/claude-session-manager/main/install.sh | bash
 ```
