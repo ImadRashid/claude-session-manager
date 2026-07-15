@@ -12,7 +12,7 @@ INSTALL_DIR="${CSM_INSTALL_DIR:-$HOME/.local/bin}"
 
 mkdir -p "$INSTALL_DIR"
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)" || script_dir=""
 if [ -n "$script_dir" ] && [ -f "$script_dir/bin/csm" ]; then
   cp "$script_dir/bin/csm" "$INSTALL_DIR/csm"
 else
