@@ -82,6 +82,28 @@ check "duplicate login fails"             rc_is 1
 run csm login personal </dev/null
 check "second login is not default"       contains "Pin it to a project"
 
+# ---------------------------------------------------------------- import
+FAKEHOME="$WORK/fakehome"
+mkdir -p "$FAKEHOME/.claude"
+echo '{"marker":true}' > "$FAKEHOME/.claude/settings.json"
+echo '{"onboarding":true}' > "$FAKEHOME/.claude.json"
+
+run csm import
+check "import needs a name"               rc_is 1
+
+run csm import legacy "$WORK/nonexistent"
+check "import rejects missing source"     rc_is 1
+
+run csm import work "$FAKEHOME/.claude"
+check "import rejects existing name"      rc_is 1
+
+run csm import legacy "$FAKEHOME/.claude"
+check "import copies the config dir"      test -f "$CSM_DIR/accounts/legacy/settings.json"
+check "import brings sibling .claude.json" test -f "$CSM_DIR/accounts/legacy/.claude.json"
+check "import verifies the login"         contains "Verifying"
+check "import leaves original untouched"  test -f "$FAKEHOME/.claude/settings.json"
+run csm logout legacy -f
+
 # ---------------------------------------------------------------- rename
 run csm rename
 check "rename needs two names"            rc_is 1

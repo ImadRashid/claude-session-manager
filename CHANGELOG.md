@@ -7,6 +7,7 @@ All notable changes to csm are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `csm import <name> [<dir>]` — adopt an already-logged-in Claude Code config (default `~/.claude`) as a csm account without re-logging in. Copies the config dir (plus the sibling `~/.claude.json` state file in the default layout), leaves the original untouched, and verifies the imported login actually works.
 - `csm rename <old> <new>` — rename an account without logging out; updates the global default if it pointed at the old name. `.csmrc` pins referencing the old name must be updated manually.
 
 ## [0.1.0] - 2026-07-15

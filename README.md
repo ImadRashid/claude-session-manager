@@ -8,8 +8,8 @@ Pin a Claude Code account per project, the way `nvm` and `fvm` pin runtime versi
 If you use Claude Code with more than one account — personal and work, or one per client — you know the dance: log out, log back in, forget which account you're on, burn the wrong subscription's usage. `csm` ends it:
 
 ```bash
-csm login personal          # log in once per account
-csm login client-acme
+csm import personal         # adopt your existing ~/.claude login — no re-login needed
+csm login client-acme       # log in additional accounts fresh
 
 cd ~/projects/acme-app
 csm use client-acme         # writes .csmrc — this folder is now pinned
@@ -62,6 +62,7 @@ Verify with `csm doctor`. Update later with `csm upgrade`.
 | Command | What it does |
 |---|---|
 | `csm login <name>` | Add an account — opens Claude Code so you can `/login`, then exit |
+| `csm import <name> [<dir>]` | Adopt an existing login (default `~/.claude`) as an account — no re-login; copies it, original untouched, then verifies it works |
 | `csm logout <name>` | Remove an account and its credentials/history (asks first; `-f` to skip) |
 | `csm rename <old> <new>` | Rename an account — stays logged in (update any `.csmrc` pins yourself) |
 | `csm ls` | List accounts, marking the one active in the current directory |

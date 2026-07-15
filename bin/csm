@@ -75,6 +75,7 @@ Pin Claude Code accounts per project, like nvm/fvm pin runtime versions.
 
 Accounts:
   csm login <name>          Add an account (opens Claude Code so you can /login)
+  csm import <name> [<dir>] Adopt an existing login as an account (default: ~/.claude)
   csm logout <name> [-f]    Remove an account and its credentials/history
   csm rename <old> <new>    Rename an account (stays logged in)
   csm ls                    List accounts (marks the one active here)
@@ -121,6 +122,37 @@ case "$cmd" in
       echo "Account '$name' added and set as the global default."
     else
       echo "Account '$name' added. Pin it to a project with: csm use $name"
+    fi
+    ;;
+
+  import)
+    name="${2:-}"
+    [ -n "$name" ] || die "usage: csm import <name> [<config-dir>]"
+    validate_name "$name"
+    src="${3:-$HOME/.claude}"
+    src="${src%/}"
+    [ -d "$src" ] || die "no Claude Code config directory at $src (nothing to import)"
+    dir="$(account_dir "$name")"
+    [ -d "$dir" ] && die "account '$name' already exists"
+    cp -Rp "$src" "$dir"
+    # In the default layout, account/onboarding state lives in a sibling
+    # file (~/.claude.json), not inside ~/.claude — bring it along so the
+    # imported profile doesn't re-run onboarding.
+    if [ ! -f "$dir/.claude.json" ] && [ -f "$src.json" ]; then
+      cp -p "$src.json" "$dir/.claude.json"
+    fi
+    echo "Imported $src -> account '$name'. The original is untouched."
+    printf "Verifying the imported login works... "
+    if CLAUDE_CONFIG_DIR="$dir" with_timeout 60 claude --print "ok" >/dev/null 2>&1; then
+      echo "ok"
+    else
+      echo "could not verify."
+      echo "The imported account may still need a login: csm exec $name, then /login."
+      echo "(On some setups credentials live in the OS keychain tied to the original location.)"
+    fi
+    if [ ! -s "$DEFAULT_FILE" ]; then
+      echo "$name" >"$DEFAULT_FILE"
+      echo "Set '$name' as the global default."
     fi
     ;;
 
