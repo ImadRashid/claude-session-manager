@@ -17,6 +17,8 @@ csm use client-acme         # writes .csmrc — this folder is now pinned
 claude                      # just works — runs as client-acme, here and in subfolders
 ```
 
+Account names are labels **you** choose — csm never derives them from your email or reads anything inside the account. Pick names you'd be comfortable seeing in a committed `.csmrc` or your shell prompt (`csm rename` if you change your mind).
+
 ## How it works
 
 Claude Code officially supports the `CLAUDE_CONFIG_DIR` environment variable. `csm` gives each account its own config directory under `~/.csm/accounts/<name>/`, so credentials, settings, and session history are fully isolated per account. No credential-file editing, no keychain surgery, no third-party servers — each "account" is just a folder Claude Code is pointed at. csm itself never reads or transmits credentials (see [SECURITY.md](SECURITY.md)).
@@ -61,6 +63,7 @@ Verify with `csm doctor`. Update later with `csm upgrade`.
 |---|---|
 | `csm login <name>` | Add an account — opens Claude Code so you can `/login`, then exit |
 | `csm logout <name>` | Remove an account and its credentials/history (asks first; `-f` to skip) |
+| `csm rename <old> <new>` | Rename an account — stays logged in (update any `.csmrc` pins yourself) |
 | `csm ls` | List accounts, marking the one active in the current directory |
 | `csm use <name>` | Pin the current project to an account (writes `.csmrc`) |
 | `csm unuse` | Remove the current directory's pin |

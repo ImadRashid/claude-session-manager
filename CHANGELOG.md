@@ -4,6 +4,11 @@ All notable changes to csm are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and csm adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `csm rename <old> <new>` — rename an account without logging out; updates the global default if it pointed at the old name. `.csmrc` pins referencing the old name must be updated manually.
+
 ## [0.1.0] - 2026-07-15
 
 Initial release.

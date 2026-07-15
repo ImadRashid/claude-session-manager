@@ -82,6 +82,27 @@ check "duplicate login fails"             rc_is 1
 run csm login personal </dev/null
 check "second login is not default"       contains "Pin it to a project"
 
+# ---------------------------------------------------------------- rename
+run csm rename
+check "rename needs two names"            rc_is 1
+
+run csm rename nosuch other
+check "rename rejects unknown account"    rc_is 1
+
+run csm rename personal work
+check "rename rejects existing target"    rc_is 1
+
+run csm rename personal "bad name"
+check "rename validates new name"         rc_is 1
+
+run csm rename work biz
+check "rename moves the account dir"      test -d "$CSM_DIR/accounts/biz"
+check "rename removes the old dir"        test ! -d "$CSM_DIR/accounts/work"
+check "rename updates global default"     contains "global default updated"
+run csm global
+check "default points at new name"        contains "biz"
+run csm rename biz work
+
 # ---------------------------------------------------------------- global
 run csm global
 check "global prints default"             contains "work"

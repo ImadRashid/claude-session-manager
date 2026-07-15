@@ -52,6 +52,13 @@ resolve_account() {
   fi
 }
 
+validate_name() {
+  case "$1" in
+    *[!a-zA-Z0-9._-]*) die "account names may only contain letters, digits, '.', '_', '-'" ;;
+    .*) die "account names may not start with '.'" ;;
+  esac
+}
+
 # macOS ships no `timeout`; degrade gracefully if coreutils isn't installed.
 with_timeout() {
   local secs="$1"; shift
@@ -69,6 +76,7 @@ Pin Claude Code accounts per project, like nvm/fvm pin runtime versions.
 Accounts:
   csm login <name>          Add an account (opens Claude Code so you can /login)
   csm logout <name> [-f]    Remove an account and its credentials/history
+  csm rename <old> <new>    Rename an account (stays logged in)
   csm ls                    List accounts (marks the one active here)
 
 Pinning:
@@ -101,11 +109,8 @@ cmd="${1:-help}"
 case "$cmd" in
   login)
     name="${2:-}"
-    [ -n "$name" ] || die "usage: csm login <name>"
-    case "$name" in
-      *[!a-zA-Z0-9._-]*) die "account names may only contain letters, digits, '.', '_', '-'" ;;
-      .*) die "account names may not start with '.'" ;;
-    esac
+    [ -n "$name" ] || die "usage: csm login <name>  — pick a label like 'work' or 'personal' (it's never derived from your email)"
+    validate_name "$name"
     dir="$(account_dir "$name")"
     [ -d "$dir" ] && die "account '$name' already exists (csm logout $name to remove it)"
     mkdir -p "$dir"
@@ -134,6 +139,22 @@ case "$cmd" in
     else
       echo "Removed '$name'."
     fi
+    ;;
+
+  rename)
+    old="${2:-}" new="${3:-}"
+    { [ -n "$old" ] && [ -n "$new" ]; } || die "usage: csm rename <old> <new>"
+    require_account "$old"
+    validate_name "$new"
+    [ -d "$(account_dir "$new")" ] && die "account '$new' already exists"
+    mv "$(account_dir "$old")" "$(account_dir "$new")"
+    if [ -s "$DEFAULT_FILE" ] && [ "$(cat "$DEFAULT_FILE")" = "$old" ]; then
+      echo "$new" >"$DEFAULT_FILE"
+      echo "Renamed '$old' -> '$new' (global default updated)."
+    else
+      echo "Renamed '$old' -> '$new'."
+    fi
+    echo "Note: any $PIN_FILE files still pointing at '$old' need updating — run 'csm use $new' in those projects."
     ;;
 
   ls|list)
