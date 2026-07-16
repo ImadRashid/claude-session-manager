@@ -6,6 +6,10 @@ All notable changes to csm are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `csm keepalive` now refreshes OAuth tokens **directly** against Anthropic's token endpoint (the same refresh-token grant Claude Code performs), instead of pinging `claude --print`. It consumes no usage, distinguishes dead refresh tokens (`invalid_grant` → re-login) from network blips (retry later), cooperates with Claude Code's advisory credential lock, and writes rotated tokens back atomically. Profiles without file credentials still fall back to the `claude --print` ping.
+- `csm import` on macOS now extracts the default login's credential from the Keychain (with the standard macOS consent prompt) into the new profile, since copying `~/.claude` alone doesn't bring Keychain-stored credentials along.
+
 ### Added
 - `csm import <name> [<dir>]` — adopt an already-logged-in Claude Code config (default `~/.claude`) as a csm account without re-logging in. Copies the config dir (plus the sibling `~/.claude.json` state file in the default layout), leaves the original untouched, and verifies the imported login actually works.
 - `csm rename <old> <new>` — rename an account without logging out; updates the global default if it pointed at the old name. `.csmrc` pins referencing the old name must be updated manually.

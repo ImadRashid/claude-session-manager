@@ -67,6 +67,102 @@ with_timeout() {
   else "$@"; fi
 }
 
+# --- Direct OAuth refresh --------------------------------------------------
+# keepalive refreshes each profile's OAuth token directly against Anthropic's
+# token endpoint — the same refresh-token grant Claude Code itself performs,
+# using Claude Code's public OAuth client id. Tokens are only ever sent to
+# Anthropic's own endpoint, never anywhere else.
+OAUTH_TOKEN_URL="${CSM_OAUTH_TOKEN_URL:-https://platform.claude.com/v1/oauth/token}"
+OAUTH_CLIENT_ID="9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+OAUTH_EXPIRY_BUFFER_MS=$((30 * 60 * 1000))   # refresh when within 30 min of expiry
+KEYCHAIN_SERVICE="Claude Code-credentials"    # Claude Code's fixed macOS Keychain item
+
+# Minimal field extraction from machine-written JSON (keys are unique in
+# these files; keeps the zero-dependency promise — no jq).
+json_str() { sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$2" | head -n1; }
+json_num() { sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$2" | head -n1; }
+
+file_mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null; }
+
+# Cooperate with Claude Code's own advisory lock (npm proper-lockfile
+# protocol on the config dir: a `<dir>.lock` directory, mkdir as the mutex,
+# stale after 10s). Prevents our refresh from interleaving with a running
+# Claude Code session's own token refresh for the same profile.
+acquire_claude_lock() {
+  local lock="$1.lock" mtime now
+  for _ in 1 2 3 4 5; do
+    if mkdir "$lock" 2>/dev/null; then return 0; fi
+    mtime="$(file_mtime "$lock" || echo 0)"
+    now="$(date +%s)"
+    if [ $((now - ${mtime:-0})) -gt 10 ]; then rm -rf "$lock"; continue; fi
+    sleep 2
+  done
+  return 1
+}
+release_claude_lock() { rm -rf "$1.lock"; }
+
+# Refresh one profile's .credentials.json in place. Prints a status word:
+#   fresh     token not near expiry, nothing to do
+#   refreshed rotated tokens written back atomically
+#   relogin   token endpoint rejected the grant (invalid_grant) — dead lineage
+#   transient network/server trouble; token may still be fine, retry later
+#   locked    a live Claude Code held the credential lock; skipped
+#   none      no refreshable file credentials (keychain-based or API key)
+refresh_credentials() {
+  local dir="$1" creds access refresh expires now_ms code rtmp
+  creds="$dir/.credentials.json"
+  [ -f "$creds" ] || { echo none; return; }
+  refresh="$(json_str refreshToken "$creds")"
+  access="$(json_str accessToken "$creds")"
+  { [ -n "$refresh" ] && [ -n "$access" ]; } || { echo none; return; }
+  expires="$(json_num expiresAt "$creds")"
+  now_ms=$(( $(date +%s) * 1000 ))
+  if [ -n "$expires" ] && [ $((expires - now_ms)) -gt "$OAUTH_EXPIRY_BUFFER_MS" ]; then
+    echo fresh; return
+  fi
+  acquire_claude_lock "$dir" || { echo locked; return; }
+  rtmp="$(mktemp)"
+  code="$(curl -sS -o "$rtmp" -w '%{http_code}' --max-time 20 -X POST "$OAUTH_TOKEN_URL" \
+    -H 'Content-Type: application/json' \
+    --data "{\"grant_type\":\"refresh_token\",\"refresh_token\":\"$refresh\",\"client_id\":\"$OAUTH_CLIENT_ID\"}" \
+    2>/dev/null)" || code=000
+  if [ "$code" = "200" ]; then
+    local new_access new_refresh expires_in new_expires ctmp
+    new_access="$(json_str access_token "$rtmp")"
+    new_refresh="$(json_str refresh_token "$rtmp")"
+    expires_in="$(json_num expires_in "$rtmp")"
+    rm -f "$rtmp"
+    [ -n "$new_refresh" ] || new_refresh="$refresh"
+    if [ -z "$new_access" ]; then
+      release_claude_lock "$dir"; echo transient; return
+    fi
+    new_expires=$(( ( $(date +%s) + ${expires_in:-28800} ) * 1000 ))
+    # Substitute the rotated values in place (tokens are long unique
+    # [A-Za-z0-9_-] strings — safe as literal sed patterns), then swap the
+    # file in atomically so a crash can never leave partial credentials.
+    ctmp="$creds.csm-new"
+    if [ -n "$expires" ]; then
+      sed -e "s|$access|$new_access|" -e "s|$refresh|$new_refresh|" \
+          -e "s|\"expiresAt\"\([[:space:]]*:[[:space:]]*\)$expires|\"expiresAt\"\1$new_expires|" \
+          "$creds" >"$ctmp"
+    else
+      sed -e "s|$access|$new_access|" -e "s|$refresh|$new_refresh|" "$creds" >"$ctmp"
+    fi
+    chmod 600 "$ctmp"
+    if grep -Fq "$new_access" "$ctmp" && grep -Fq "$new_refresh" "$ctmp"; then
+      mv -f "$ctmp" "$creds"
+      release_claude_lock "$dir"; echo refreshed; return
+    fi
+    rm -f "$ctmp"
+    release_claude_lock "$dir"; echo transient; return
+  fi
+  release_claude_lock "$dir"
+  if grep -q invalid_grant "$rtmp" 2>/dev/null; then
+    rm -f "$rtmp"; echo relogin; return
+  fi
+  rm -f "$rtmp"; echo transient
+}
+
 usage() {
   cat <<EOF
 csm $CSM_VERSION — Claude Session Manager
@@ -140,6 +236,21 @@ case "$cmd" in
     # imported profile doesn't re-run onboarding.
     if [ ! -f "$dir/.claude.json" ] && [ -f "$src.json" ]; then
       cp -p "$src.json" "$dir/.claude.json"
+    fi
+    # On macOS the default login's OAuth credentials live in the Keychain
+    # (fixed item name), not in ~/.claude — copying the folder doesn't bring
+    # them along. Extract a copy into the profile's .credentials.json.
+    if [ ! -f "$dir/.credentials.json" ] && [ "$src" = "$HOME/.claude" ] && [ "$(uname)" = "Darwin" ]; then
+      echo "This login's credentials are in the macOS Keychain, not in $src."
+      echo "Extracting a copy into the profile (macOS may show a Keychain prompt — click Allow)."
+      if kc="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null)" && [ -n "$kc" ]; then
+        (umask 077; printf '%s' "$kc" >"$dir/.credentials.json")
+        echo "Credentials copied. NOTE: the profile and your original default login now share"
+        echo "one token lineage — whichever refreshes first invalidates the other. Use the csm"
+        echo "profile from now on; expect the unmanaged default login to need /login eventually."
+      else
+        echo "Could not read the Keychain item — the profile will need: csm exec $name, then /login"
+      fi
     fi
     echo "Imported $src -> account '$name'. The original is untouched."
     printf "Verifying the imported login works... "
@@ -292,17 +403,33 @@ case "$cmd" in
     for d in "$ACCOUNTS_DIR"/*/; do
       [ -d "$d" ] || continue
       found=1
+      d="${d%/}"
       n="$(basename "$d")"
       printf "Refreshing '%s'... " "$n"
-      log="$(mktemp)"
-      if CLAUDE_CONFIG_DIR="$d" with_timeout 60 claude --print "ok" >"$log" 2>&1; then
-        echo "ok"
-      else
-        failed=1
-        echo "FAILED — likely needs re-login: csm exec $n, then /login"
-        sed 's/^/    /' "$log"
-      fi
-      rm -f "$log"
+      status="$(refresh_credentials "$d")"
+      case "$status" in
+        fresh)     echo "ok (token still fresh)" ;;
+        refreshed) echo "ok (token refreshed)" ;;
+        relogin)
+          failed=1
+          echo "FAILED — refresh token rejected; needs re-login: csm exec $n, then /login"
+          ;;
+        transient) echo "WARN — could not reach the token endpoint; will retry next keepalive" ;;
+        locked)    echo "skipped — another process is refreshing this profile right now" ;;
+        none)
+          # No refreshable file credentials (keychain-based or API-key login):
+          # fall back to exercising Claude Code itself, which refreshes its own way.
+          log="$(mktemp)"
+          if CLAUDE_CONFIG_DIR="$d" with_timeout 60 claude --print "ok" >"$log" 2>&1; then
+            echo "ok (via claude ping)"
+          else
+            failed=1
+            echo "FAILED — likely needs re-login: csm exec $n, then /login"
+            sed 's/^/    /' "$log"
+          fi
+          rm -f "$log"
+          ;;
+      esac
     done
     [ "$found" = 1 ] || echo "No accounts."
     exit "$failed"

@@ -22,6 +22,33 @@ echo "config=${CLAUDE_CONFIG_DIR:-default} args=$*"
 FAKE
 chmod +x "$WORK/fakebin/claude"
 
+# --- fake curl: emulates the OAuth token endpoint for direct-refresh tests.
+# --- Mode via CSM_TEST_CURL: ok | invalid | down (default down = network error).
+cat >"$WORK/fakebin/curl" <<'FAKE'
+#!/usr/bin/env bash
+out=/dev/null
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+case "${CSM_TEST_CURL:-down}" in
+  ok)
+    printf '{"access_token":"sk-ant-oat01-NEWACCESS","refresh_token":"sk-ant-ort01-NEWREFRESH","expires_in":28800}' >"$out"
+    printf 200
+    ;;
+  invalid)
+    printf '{"error":"invalid_grant","error_description":"refresh token revoked"}' >"$out"
+    printf 400
+    ;;
+  *)
+    exit 7
+    ;;
+esac
+FAKE
+chmod +x "$WORK/fakebin/curl"
+
 export PATH="$WORK/fakebin:$ROOT/bin:$PATH"
 export CSM_DIR="$WORK/csm"
 unset CSM_ACCOUNT 2>/dev/null || true
@@ -216,6 +243,46 @@ echo "garbage" > "$CSM_DIR/.last-keepalive"
 run csm keepalive-due
 check "corrupt stamp treated as due"      rc_is 0
 date +%s > "$CSM_DIR/.last-keepalive"
+
+# ---------------------------------------------------------------- direct token refresh
+REFRESH_DIR="$CSM_DIR/accounts/refreshy"
+mkdir -p "$REFRESH_DIR"
+FUTURE_MS=$(( ( $(date +%s) + 7200 ) * 1000 ))
+PAST_MS=$(( ( $(date +%s) - 100 ) * 1000 ))
+
+write_creds() { # write_creds <expiresAt-ms>
+  cat >"$REFRESH_DIR/.credentials.json" <<EOF
+{"claudeAiOauth":{"accessToken":"sk-ant-oat01-OLDACCESS","refreshToken":"sk-ant-ort01-OLDREFRESH","expiresAt":$1,"scopes":["user:inference"],"subscriptionType":"pro"}}
+EOF
+}
+
+write_creds "$FUTURE_MS"
+run csm keepalive
+check "fresh token is left alone"          contains "ok (token still fresh)"
+check "fresh token file untouched"         grep -q OLDACCESS "$REFRESH_DIR/.credentials.json"
+
+write_creds "$PAST_MS"
+run env CSM_TEST_CURL=ok csm keepalive
+check "expired token gets refreshed"       contains "ok (token refreshed)"
+check "rotated access token written"       grep -q NEWACCESS "$REFRESH_DIR/.credentials.json"
+check "rotated refresh token written"      grep -q NEWREFRESH "$REFRESH_DIR/.credentials.json"
+check "other credential fields preserved"  grep -q subscriptionType "$REFRESH_DIR/.credentials.json"
+check "expiry timestamp updated"           test "$(sed -n 's/.*"expiresAt"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' "$REFRESH_DIR/.credentials.json")" -gt "$FUTURE_MS"
+
+write_creds "$PAST_MS"
+run env CSM_TEST_CURL=invalid csm keepalive
+check "invalid_grant reported as re-login" contains "refresh token rejected"
+check "invalid_grant exits 1"              rc_is 1
+check "rejected creds file left intact"    grep -q OLDACCESS "$REFRESH_DIR/.credentials.json"
+
+write_creds "$PAST_MS"
+run env CSM_TEST_CURL=down csm keepalive
+check "endpoint outage is a warning"       contains "WARN"
+check "outage does not exit 1"             rc_is 0
+check "outage leaves creds intact"         grep -q OLDACCESS "$REFRESH_DIR/.credentials.json"
+check "no leftover lock after refresh"     test ! -d "$REFRESH_DIR.lock"
+
+rm -rf "$REFRESH_DIR"
 
 # ---------------------------------------------------------------- shell hook
 hook_test() {

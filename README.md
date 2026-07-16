@@ -21,7 +21,7 @@ Account names are labels **you** choose — csm never derives them from your ema
 
 ## How it works
 
-Claude Code officially supports the `CLAUDE_CONFIG_DIR` environment variable. `csm` gives each account its own config directory under `~/.csm/accounts/<name>/`, so credentials, settings, and session history are fully isolated per account. No credential-file editing, no keychain surgery, no third-party servers — each "account" is just a folder Claude Code is pointed at. csm itself never reads or transmits credentials (see [SECURITY.md](SECURITY.md)).
+Claude Code officially supports the `CLAUDE_CONFIG_DIR` environment variable. `csm` gives each account its own config directory under `~/.csm/accounts/<name>/`, so credentials, settings, and session history are fully isolated per account — each "account" is just a folder Claude Code is pointed at, and switching never touches credentials. The one component that does handle tokens is `keepalive`, which refreshes them directly against Anthropic's own OAuth endpoint and nowhere else (see [SECURITY.md](SECURITY.md) for the exact boundaries).
 
 A tiny shell wrapper resolves which account applies whenever you run `claude`:
 
@@ -83,7 +83,7 @@ A plain-text file containing an account name, dropped in a project root by `csm 
 
 ## Keepalive (optional but recommended)
 
-Claude Code's OAuth tokens are short-lived, and idle accounts can miss their refresh window — forcing a full re-login and killing any long-running session. `csm keepalive` sends a trivial `claude --print "ok"` to every account to exercise each refresh token, and reports which accounts have actually gone stale instead of failing silently. Each ping is a single tiny prompt per account, at most once a day — a negligible amount of usage.
+Claude Code's OAuth tokens are short-lived, and idle accounts can miss their refresh window — forcing a full re-login and killing any long-running session. `csm keepalive` checks every account and, when a token is within 30 minutes of expiry, refreshes it directly via Anthropic's OAuth token endpoint (the same refresh-token grant Claude Code performs internally), cooperating with Claude Code's own credential lock so it never races a running session. It consumes no usage and reports precisely: token fresh, token refreshed, endpoint unreachable (retry later), or refresh token rejected (that account genuinely needs `/login`). Accounts without file credentials fall back to a tiny `claude --print "ok"` ping.
 
 It fires automatically from the shell integration (at most once per 24h, in the background, piggybacking on real usage). For coverage on days you don't touch a terminal, add a scheduled run:
 
